@@ -1,0 +1,58 @@
+# 多实例共享自用 skill（external_dirs 路线）
+
+适用：同一个自用 skill 要在 Mac default / Mac buffett / NAS 等多个 Hermes 实例上都能用。
+
+## 机制（源码核实，agent/skill_utils.py）
+
+- 配置：`skills: external_dirs: [~/path/to/clone/skills]`。条目支持 `~` 和 `${VAR}` 展开，相对路径按 HERMES_HOME 解析；**目录不存在会被静默跳过**（`logger.debug`），不会报错——配完先确认路径存在。等于本地 skills dir 的条目会被忽略。
+- 查找优先级（tier，数值低者胜）：项目 skill > 本地 profile skills dir > `skills.create_dir` > `skills.external_dirs`。
+  - 同名时高 tier 遮蔽低 tier：**本地旧副本会把共享版本遮掉**（隐藏 + 只警告一次）。
+  - 同一 tier 内两个不同内容的同名 skill → 拒绝对待（ambiguous），不猜；完全相同的副本取路径最浅的。
+- 扫描是递归的（`iter_skill_index_files` = rglob），所以 external 目录里可以保留 `skills/<category>/<name>/` 的嵌套结构；`.git` `.github` `.hub` `.archive` `.curator_backups` `.locks` `.venv` `venv` `node_modules` 会被跳过。
+- **external 对自动维护只读**：curator / background review 的删除与归档 guard 会检查 `is_external_skill_path` 并拒绝（"externally owned and read-only to autonomous curation"）。
+- **用户发起的 `skill_manage` 编辑是就地写**：`_find_skill()` 遍历 `get_all_skills_dirs()`（本地在前，external 在后），所以编辑 external skill 会直接改 clone 里的文件——正好形成 git diff，改完 commit & push 即同步。
+- 指向 external 的 mutation 不会在本地复制一份（测试覆盖：in place, without duplicating to local）。
+
+## 推荐形态：仓库单一真相源 + 每台一个 clone
+
+```bash
+# 每台机器一次
+git clone git@github.com:<user>/hermes-skills.git ~/hermes-skills
+# config.yaml（每个 profile 各一份）
+# skills:
+#   external_dirs:
+#     - ~/hermes-skills/skills
+```
+
+- Mac 上 default 和 buffett 共用同一个 clone（同一份路径写进两个 config）。
+- 同步：`git pull --ff-only`。NAS 用 no-agent cron 每天拉一次，Mac 手动或并进现有脚本——不用 launchd、不引新服务。
+- 改 skill：直接 `skill_manage` 改（落到 clone 里），然后 `git -C ~/hermes-skills commit/push`。
+- 私有/实验性 skill 留在 `~/.hermes/skills`，自动遮蔽 external，互不干扰。
+
+## 迁移时必须清掉本地副本
+
+本地副本（`hermes skills install` / tap 装的、或早先复制的）tier 高于 external，不清掉就永远是旧版在跑：
+
+```bash
+hermes skills uninstall <name>   # 或直接删 ~/.hermes/skills/**/<name>/
+```
+
+## 为什么不把 hub/tap install 当共享机制
+
+- `~/.hermes/skills/.hub/taps.json` 只是登记仓库路径供 `hermes skills install` 搜索；`.hub/lock.json` 的 `installed` 记录显示安装是**按 URL 复制一份**进本地 skills dir（`source: url` / `official`，带 content_hash）。没有回连，更新只能重新 install → 各实例各自长。
+- 逐 skill symlink（如 `~/.hermes/skills/bailian-*`、`ego-browser` 的做法）也能被加载，但目录里真假混在一起、每台每 skill 一条链，且按本地 skill 对待；一次 external_dirs 配置更干净。
+- 同步盘（iCloud 等）跨不到 Linux NAS。
+
+## 漂移审计（比对各实例的用户 skill）
+
+只比「用户自己写的」：排除 `.bundled_manifest` 里的名字（bundled）和 `.hub/lock.json.installed` 里的名字（hub/official 上游），剩下的同名 skill 才是自维护的。
+
+```python
+# 对每个实例 walk 技能目录，跳过 .archive/.curator_backups/.hub/.locks
+# 取 os.path.basename(dirname(SKILL.md)) 为 name，md5(SKILL.md) 为 hash
+# 只打印出现在 >=2 个实例的名字；hash 不一致标 DIFF
+```
+
+NAS 端用 `sshpass -p … ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password hermes@192.168.9.100`（见 hermes-config 的多 Agent 同步节）跑同样的 find+md5sum。
+
+DIFF 项需要用户裁定以哪台为准再入库——不要自行挑一份当基准覆盖其它实例。

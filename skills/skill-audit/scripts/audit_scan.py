@@ -49,7 +49,7 @@ FORBIDDEN_PATTERNS = [
 # ── Frontmatter 必填字段 ───────────────────────────────────────────────────
 REQUIRED_FRONTMATTER = ['name', 'description', 'version']
 REQUIRED_CONTENT_SECTIONS = ['INT', '初始化', 'When to Use', '何时使用', '触发']
-REQUIRED_PITFALL_SECTIONS = ['Common Pitfalls', '避坑', '陷阱', 'Common Errors']
+REQUIRED_PITFALL_SECTIONS = ['Common Pitfalls', '避坑', '陷阱', 'Common Errors', 'pitfalls']
 
 
 def scan_sensitive(skill_dir: Path) -> list[dict]:

@@ -261,9 +261,13 @@ def update_readme(work_dir: Path, token: str):
         print("  ⚠ README.md 不存在，跳过更新")
         return
 
-    # 扫描所有 skill 目录（排除非 skill 目录）
+    # 扫描 skills/ 子目录下的所有 skill（适配 tap 路径结构）
     skills = []
-    for item in sorted(work_dir.iterdir()):
+    skills_dir = work_dir / 'skills'
+    if not skills_dir.exists() or not skills_dir.is_dir():
+        print("  ⚠ skills/ 子目录不存在，跳过 README 更新")
+        return
+    for item in sorted(skills_dir.iterdir()):
         if not item.is_dir():
             continue
         skill_md = item / 'SKILL.md'
@@ -290,14 +294,15 @@ def update_readme(work_dir: Path, token: str):
         print("  ⚠ 未发现任何 skill，跳过 README 更新")
         return
 
-    # 生成表格
+        # 生成表格（链接路径：skills/{name}）
     table_lines = [
         '| Skill | 版本 | 说明 | 分类 |',
         '|-------|------|------|------|',
     ]
     for s in skills:
+        link = f'skills/{s["name"]}'
         table_lines.append(
-            f'| [{s["name"]}](./{s["name"]}) | {s["version"]} | {s["desc"]} | {s["category"]} |'
+            f'| [{s["name"]}](./{link}) | {s["version"]} | {s["desc"]} | {s["category"]} |'
         )
     table = '\n'.join(table_lines)
 
@@ -321,8 +326,8 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
         if not work_dir.exists() or not (work_dir / '.git').exists():
             print(f"❌ 工作目录不存在或不是 git 仓库: {work_dir}")
             sys.exit(1)
-        # 记录远程版本号（删除旧目录前）
-        old_skill = work_dir / flat_name
+        # 记录远程版本号（删除旧目录前）；旧路径在 skills/ 子目录下
+        old_skill = work_dir / 'skills' / flat_name
         remote_ver = get_skill_version(old_skill) if (old_skill / 'SKILL.md').exists() else None
         # 清理旧的 skill 目录（如果存在）
         if old_skill.exists():
@@ -399,8 +404,8 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
             for key, val in proxy_config.items():
                 _git_config(work_dir, key, val)
 
-        # 平铺：直接在仓库根目录创建 skill 目录
-        target = work_dir / flat_name
+        # 平铺：发布到仓库根目录的 skills/ 子目录下（适配 hermes skills tap 机制）
+        target = work_dir / 'skills' / flat_name
         target.mkdir(exist_ok=True)
         for item in skill_dir.iterdir():
             if item.name == '__pycache__':
@@ -483,9 +488,9 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
             sys.exit(1)
         print("  ✓ staged grep 无敏感信息")
 
-        # 判断是新增还是更新
+        # 判断是新增还是更新（路径：skills/{flat_name}/SKILL.md）
         existing_skill = curl_get(
-            f'https://api.github.com/repos/{user}/{repo}/contents/{flat_name}/SKILL.md',
+            f'https://api.github.com/repos/{user}/{repo}/contents/skills/{flat_name}/SKILL.md',
             token
         )
         action = "update" if existing_skill.get('sha') else "add"
@@ -516,7 +521,7 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
                            capture_output=True, text=True)
         commit_hash = rev.stdout.strip()
         data = curl_get(
-            f'https://api.github.com/repos/{user}/{repo}/contents/{flat_name}/SKILL.md',
+            f'https://api.github.com/repos/{user}/{repo}/contents/skills/{flat_name}/SKILL.md',
             token
         )
         sha = data.get('sha', '')
@@ -530,8 +535,9 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
         print("■ Step 5: 更新 PUBLISHED.md")
         published_path = work_dir / 'PUBLISHED.md'
         today = time.strftime('%Y-%m-%d')
-        # PUBLISHED.md 用 flat_name 避免表格错位
+        # PUBLISHED.md 用 flat_name 避免表格错位；README 链接改为 skills/ 子目录
         new_entry = f'| {flat_name} | {new_ver} | {today} | `{commit_hash}` |'
+        table_link = f'[skills/{flat_name}](./skills/{flat_name})'
 
         if published_path.exists():
             lines = published_path.read_text().splitlines()
@@ -546,36 +552,49 @@ def publish(skill_name: str, user: str, repo: str, skill_dir: Path, token: str, 
                     new_lines.append(line)
             if not found:
                 new_lines.extend(['', new_entry])
-            published_path.write_text('\n'.join(new_lines) + '\n')
+            new_content = '\n'.join(new_lines) + '\n'
         else:
-            published_path.write_text(
+            new_content = (
                 '# Published Skills\n\n'
                 '| Skill | Version | Published | Commit |\n'
                 '|-------|---------|-----------|--------|\n'
                 f'{new_entry}\n'
             )
 
-        run(['git', 'add', 'PUBLISHED.md'], cwd=work_dir)
-        run(['git', 'commit', '-m', f'chore: update PUBLISHED.md for {flat_name}'],
-            cwd=work_dir, capture_output=False)
-        push2 = subprocess.run(
-            ['git', 'push', 'origin', default_branch],
-            cwd=work_dir, env=env, capture_output=True, text=True
-        )
-        if push2.returncode != 0:
-            print(f"  ⚠ PUBLISHED.md push 失败（不影响主发布）: {push2.stderr[:200]}")
+        # 比较新旧内容，避免无变更时产生重复 commit
+        current_content = published_path.read_text() if published_path.exists() else None
+        content_changed = current_content != new_content
+
+        if content_changed:
+            published_path.write_text(new_content)
+            print("  内容有变化，更新 PUBLISHED.md")
         else:
-            rev2 = subprocess.run(['git', '-C', str(work_dir), 'rev-parse', '--short', 'HEAD'],
-                                capture_output=True, text=True)
-            commit_hash2 = rev2.stdout.strip()
-            print(f"  ✓ PUBLISHED.md push 成功 ({commit_hash2})")
+            print("  内容无变化，跳过 PUBLISHED.md 更新")
+
+        if content_changed:
+            run(['git', 'add', 'PUBLISHED.md'], cwd=work_dir)
+            run(['git', 'commit', '-m', f'chore: update PUBLISHED.md for {flat_name}'],
+                cwd=work_dir, capture_output=False)
+            push2 = subprocess.run(
+                ['git', 'push', 'origin', default_branch],
+                cwd=work_dir, env=env, capture_output=True, text=True
+            )
+            if push2.returncode != 0:
+                print(f"  ⚠ PUBLISHED.md push 失败（不影响主发布）: {push2.stderr[:200]}")
+            else:
+                rev2 = subprocess.run(['git', '-C', str(work_dir), 'rev-parse', '--short', 'HEAD'],
+                                    capture_output=True, text=True)
+                commit_hash2 = rev2.stdout.strip()
+                print(f"  ✓ PUBLISHED.md push 成功 ({commit_hash2})")
+        else:
+            print("  ✓ PUBLISHED.md 无需更新（内容相同）")
         print()
 
         print()
         print("=== 发布完成 ===")
         print(f"Skill : {flat_name} v{new_ver}")
         print(f"Commit: {commit_hash}")
-        print(f"地址 : https://github.com/{user}/{repo}/tree/{default_branch}/{flat_name}")
+        print(f"地址 : https://github.com/{user}/{repo}/tree/{default_branch}/skills/{flat_name}")
         print(f"验证 : ✓ PASS")
 
     finally:

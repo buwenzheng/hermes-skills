@@ -1,13 +1,12 @@
 ---
 name: skill-publisher
 description: >-
-  Use when the user asks to publish, push, push skill, 提交, 发布, 推送, 上传,
-  or send a local Hermes skill to GitHub. Also triggers on "push 到 GitHub",
-  "提交到 GitHub", "发布 skill", "推送 skill". Two-layer pre-check:
-  automated regex scan (audit_scan.py) plus LLM deep review (agent reads code).
-  Only proceeds if both layers APPROVED. Direct push to main, bumps version,
-  isolates sensitive files, updates README.
-version: 2.4.5
+  Use when the user asks to author, audit, publish, or push a Hermes skill.
+  Covers the full skill lifecycle: authoring SKILL.md (frontmatter, structure,
+  conventions), security auditing (automated scan + LLM review), and publishing
+  to GitHub (version bump, sensitive file isolation, README update).
+  Triggers: push, publish, 提交, 发布, 推送, 上传, author skill, audit skill.
+version: 2.5.0
 category: productivity
 author: Hermes Agent
 license: MIT
@@ -24,6 +23,52 @@ required_environment_variables:
 # Skill 发布工具
 
 将本地 skill 发布到 GitHub。**前置条件：必须先通过 `skill-audit` 审核并得到 APPROVED 结果。**
+
+## Authoring Skills (In-Repo)
+
+Before publishing, you need to author the SKILL.md. Key conventions:
+
+### Frontmatter (Required)
+```yaml
+---
+name: my-skill-name               # lowercase, hyphens, ≤64 chars
+description: Use when <trigger>. <one-line behavior>.
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+metadata:
+  hermes:
+    tags: [short, descriptive, tags]
+    related_skills: [other-skill]
+---
+```
+
+### Size Limits
+- Description: ≤ 1024 chars (enforced)
+- Full SKILL.md: ≤ 100,000 chars (aim for 8-15k)
+
+### Structure
+```
+# <Title>
+## Overview
+## When to Use
+## <Topic sections>
+## Common Pitfalls
+## Verification Checklist
+```
+
+### Directory Placement
+```
+skills/<category>/<skill-name>/SKILL.md
+```
+
+### Key Rules
+- `description` drives skill loading — put trigger keywords there
+- `metadata.hermes.related_skills` links to peer skills
+- Don't use `skill_manage(action='create')` for in-repo skills — use `write_file`
+- See `references/hermes-model-providers.md` for adding model provider plugins
+
+---
 
 ## 核心原则
 
@@ -183,9 +228,11 @@ Step 6: 自动 pin 本机 skill（防止 curator 归档）
 **v2.3.2 变更记录**：见 `references/publish-skill-v2.3.2-changes.md`（递归目录查找、修复 finally 误删工作目录、HERMES_WORK_DIR 环境变量）。
 **v2.4.1 变更记录**：本地版本 ≠ 远程版本时跳过 bump，直接使用本地版本（用户手动改版本号不再被覆盖）。
 
-**v2.4.x 变更记录**：见 `references/proxy-pitfall.md`（subprocess 代理传递、LLM 审核步骤）。
+> **v2.4.x 变更记录**：见 `references/proxy-pitfall.md`（subprocess 代理传递、LLM 审核步骤）。
+> **PUBLISHED.md 重复 commit 修复**：见 `references/published-duplicate-fix.md`。
+> **Skill 数据目录分离模式**：见 `references/skill-data-separation.md`（`HERMES_DATA` vs `CONFIG_PATH`，避免用户数据发布到 GitHub）。
 
----
+**v2.4.5 变更**：
 
 ## 常见陷阱（Common Pitfalls）
 
@@ -201,7 +248,7 @@ Step 6: 自动 pin 本机 skill（防止 curator 归档）
 
 5. **token 嵌入 remote URL** — 禁止 `https://token@github.com`，用 GIT_ASKPASS 注入。历史教训：token 嵌入 URL 后 `git remote -v` 会暴露，且 REST API 调用会 401。
 
-6. **skill 名含 `/`（分类前缀）时目标目录不存在** — `work_dir / "mcp/music-tag-web-mcp"` 会因父目录不存在而 `FileNotFoundError`。v2.1.1 已修复：脚本自动用 `skill_name.split('/')[-1]` 平铺目录，不保留分类前缀。
+6. **skill 名含 `/`（分类前缀）时目标目录** — `work_dir / 'skills' / flat_name` 会因 `skills/` 父目录不存在而 `FileNotFoundError`。脚本已修复：`target.mkdir(exist_ok=True)` 确保父目录存在。
 
 7. **PUBLISHED.md 表格格式被 `/` 破坏** — skill 名含 `/` 时 Markdown 表格列会错位。v2.1.1 已修复：PUBLISHED.md 中使用平铺后的名称。
 
@@ -221,7 +268,11 @@ Step 6: 自动 pin 本机 skill（防止 curator 归档）
 
 15. **PUBLISHED.md 更新失败不影响主发布** — PUBLISHED.md push 失败时警告但不中断主发布流程。
 
-16. **自定义 skill 与官方同名冲突** — 发布官方 skill 的自定义版本时，必须先改名再首次发布（如 `siyuan` → `siyuan-custom`）。流程：`cp -r` 新目录 → 改 SKILL.md `name` 字段 → `rm -rf` 旧目录 → 在仓库中 `git rm -rf <旧名> && git add <新名>` → commit + push。同名发布后用户安装会装成官方版本。
+16. **PUBLISHED.md 重复 commit**：旧版每次 push 主内容后无条件再 write → commit → push 一次 PUBLISHED.md，重复运行会产生重复 entry。已修复：比较新旧内容，只有真正变化才 commit/push，无变化则跳过。如果发现已有重复行，手动去重后提交即可。
+
+17. **--work-dir 模式下 Step 1 仓库检查失败但 push 成功**：API 检查失败时只警告不终止（单人维护仓库本地已有 clone 足以证明仓库存在）。
+
+18. **自定义 skill 与官方同名冲突** — 发布官方 skill 的自定义版本时，必须先改名再首次发布（如 `siyuan` → `siyuan-custom`）。流程：`cp -r` 新目录 → 改 SKILL.md `name` 字段 → `rm -rf` 旧目录 → 在仓库中 `git rm -rf <旧名> && git add <新名>` → commit + push。同名发布后用户安装会装成官方版本。
 
 17. **publish_skill.py 失效时的手动发布流程** — 脚本报错（网络/token）时，用现有仓库目录手动操作更可靠：
     ```
@@ -290,7 +341,7 @@ Step 6: 自动 pin 本机 skill（防止 curator 归档）
 
 32. **代理必须在 push 前设置** — `export https_proxy=http://127.0.0.1:7890`，push 完后 `unset https_proxy`。代理地址从 .env 读取，禁止硬编码。
 
-33. **GitHub 仓库目录结构（扁平 vs 分类）** — Hermes 加载 skill 时递归扫描 `~/.hermes/skills/` 下所有 `SKILL.md`，不依赖目录层级。`category` 字段只是 metadata，不影响加载。因此 hermes-skills GitHub 仓库的目录结构对功能无影响，保持扁平（所有 skill 平铺在根目录）更简洁。发布脚本中 `skill_name.split('/')[-1]` 的平铺逻辑已覆盖此场景。
+33. **GitHub 仓库目录结构（skills/ 子目录）** — `hermes skills tap` 机制只识别 `skills/` 子目录下的 skill，不支持扁平结构。因此发布到 GitHub 时 skill 文件统一放在 `skills/<name>/` 下（适配 tap 路径）。本地 Hermes 加载不受影响（递归扫描 `~/.hermes/skills/` 下所有 `SKILL.md`，不依赖目录层级）。`category` 字段只是 metadata，不影响加载。发布脚本已更新为 `skills/<name>/` 路径。
 
 ---
 

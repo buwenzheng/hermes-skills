@@ -4,7 +4,7 @@ description: >-
   Use when the user asks to audit, scan, or review a local Hermes skill for security and format compliance.
   Two-layer audit: automated regex scan (audit_scan.py) plus LLM deep review (agent reads code and judges).
   Outputs a detailed audit report and suggests cleanup actions.
-version: 1.1.0
+version: 1.2.0
 category: productivity
 author: Hermes Agent
 license: MIT
@@ -327,15 +327,11 @@ Skill: ${SKILL_NAME}
 
 5. **禁止文件检查未中断** — `find` 命令列出文件后必须 `exit 1`，否则脚本继续执行并可能错误给出 APPROVED。
 
-6. **token/api_key pattern 漏掉双引号格式** — `token\s*[:=]\s*['\'']...` 只匹配单引号包裹，漏掉 `siyuan_config.json` 类场景。必须同时覆盖单引号和双引号两种格式：`token\s*[:=]\s*"..."`。
+6. **token/api_key pattern 漏掉双引号格式** — 单引号正则 `token\\s*[:=]\\s*'[a-zA-Z0-9_/-]{16,}'` 会漏掉 `_config.json` 中的双引号格式。必须同时声明双引号版本（参见脚本中 `SENSITIVE_PATTERNS` 的两种包裹格式）。
 
-6. **token/api_key pattern 漏掉双引号格式** — `token\\s*[:=]\\s*['\\'']...` 只匹配单引号包裹，漏掉 `siyuan_config.json` 类场景。必须同时覆盖单引号和双引号两种格式：`token\\s*[:=]\\s*\"...\"`。
+7. **config/cache 文件在 skill 目录内** — `*_config.json` 和 `*_cache.json` 在 skill 内会被 skill-audit REJECTED，但即便 audit 通过，发布后 token 也会丢失。正确的做法是配置文件放在 `~/.config/<skill-name>/`，init 时自动创建（参见 Step 2.4 配置文件路径规约）。
 
-7. **禁止文件检查未中断** — `find` 命令列出文件后必须 `exit 1`，否则脚本继续执行并可能错误给出 APPROVED。
-
-8. **config/cache 文件在 skill 目录内** — `*_config.json` 和 `*_cache.json` 在 skill 内会被 skill-audit REJECTED，但即便 audit 通过，发布后 token 也会丢失。正确的做法是配置文件放在 `~/.config/<skill-name>/`，init 时自动创建（参见 Step 2.4 配置文件路径规约）。
-
-9. **audit_scan.py 传目录而非文件** — 脚本依赖目录结构（需要读到 `SKILL.md`、`README.md`），传单个 `.py` 文件路径会错误地扫描其父目录。审计时必须传**目录路径**。脚本路径用 `~/.hermes/skills/productivity/skill-audit/scripts/audit_scan.py`。
+8. **audit_scan.py 传目录而非文件** — 脚本依赖目录结构（需要读到 `SKILL.md`、`README.md`），传单个 `.py` 文件路径会错误地扫描其父目录。审计时必须传**目录路径**。脚本路径用 `~/.hermes/skills/productivity/skill-audit/scripts/audit_scan.py`。
 
     **skill 名称参数格式**：`audit_scan.py` 会在 `~/.hermes/skills/<传入名称>` 下查找 skill。传 `skill-publisher` → 找 `~/.hermes/skills/skill-publisher`；传 `productivity/skill-audit` → 找 `~/.hermes/skills/productivity/skill-audit`（嵌套在子目录里的 skill 才需要带路径前缀）。常用调用方式：
 
@@ -347,6 +343,10 @@ Skill: ${SKILL_NAME}
     python3 ~/.hermes/skills/productivity/skill-audit/scripts/audit_scan.py productivity/skill-publisher
     ```
 
+9. **LLM 深度审核不要调外部 API** — Step 2 的 LLM 审核是 agent 自己读代码做判断，不是调小米/OpenAI 等 API。Skill 系统的运转机制是：LLM 读 SKILL.md → 按步骤操作。LLM 本身就是审核者，不需要脚本去调另一个 LLM。之前犯过这个错误（在 audit_scan.py 里加 requests 调小米 API），被用户纠正。
+
+10. **SKILL.md 必须参与敏感信息扫描** — audit_scan.py 当前版本已包含 SKILL.md（不跳过）。历史上曾排除 SKILL.md 导致 music-tag-web-mcp 的硬编码 token 漏报。如果修改脚本，不要重新排除 SKILL.md。
+
 ---
 
 ## 参考文件
@@ -354,4 +354,5 @@ Skill: ${SKILL_NAME}
 - `references/hermes-skill-standard.md` — Hermès skill 结构规范（必填字段/正文章节/禁止内容）
 - `references/github-proxy.md` — GitHub 操作代理配置
 - `references/git-token-security.md` — Token 安全推送方式对比 + 泄露应急
+- `references/cross-skill-health-check.md` — 批量扫描所有 skill 的综合质评方法论
 - `scripts/audit_scan.py` — Python 自动化扫描脚本（推荐优先使用）

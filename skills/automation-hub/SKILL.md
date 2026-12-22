@@ -1,6 +1,6 @@
 ---
 name: automation-hub
-version: 1.2.2
+version: 1.2.3
 description: >
   家庭 NAS 自动化任务管理中心。管理所有定时脚本、签到、监控、汇总类任务。
   包含命名规范、任务清单、脚本模板。创建 cron job、定时签到、自动脚本、
@@ -71,6 +71,7 @@ mkdir -p ~/.hermes/scripts/automation/
 | maint_orphan_scraper_cleanup | maint | 0 4 * * 0 | 纯脚本 | 飞牛影视删片后的刮削残留目录回收（.nfo/.jpg 等无视频文件的目录）-> 回收站 7 天后清理 | ✅ 运行中 |
 | coros-weekly-report | report | 0 21 * * 0 | 纯脚本 | COROS 训练周报：7天训练数据汇总+强度分布+负荷+HRV+恢复状态，推送飞书 | ✅ 运行中 |
 | coros-monthly-analysis | report | 0 21 * * 1 | Agent 驱动 | COROS 月度深度分析：30天数据采集+FIT功率分析+趋势总结+训练建议，推送飞书 | ✅ 运行中 |
+| maint_skills_sync | maint | 0 7 * * * | 纯脚本 | 每天 7:00 `git pull --ff-only` 拉取 ~/hermes-skills（三个实例通过 skills.external_dirs 共享该仓库）；有更新才输出，无更新静默 | ✅ 运行中 |
 
 > 新增任务后必须更新此表。删除任务时同步清理。
 

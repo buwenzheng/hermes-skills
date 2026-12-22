@@ -10,4 +10,4 @@
 | hermes-config | 1.6.0 | 2026-12-22 | `78ba76a` |
 | qoder-cli | 1.0.1 | 2026-05-25 | `0b35066` |
 | cursor-cli | 2.0.0 | 2026-05-25 | `f1e4ad2` |
-| automation-hub | 1.2.2 | 2026-12-22 | `78ba76a` |
+| automation-hub | 1.2.3 | 2026-12-22 | `944033b` |

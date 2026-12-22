@@ -56,3 +56,14 @@ hermes skills uninstall <name>   # 或直接删 ~/.hermes/skills/**/<name>/
 NAS 端用 `sshpass -p … ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password hermes@192.168.9.100`（见 hermes-config 的多 Agent 同步节）跑同样的 find+md5sum。
 
 DIFF 项需要用户裁定以哪台为准再入库——不要自行挑一份当基准覆盖其它实例。
+
+
+## 落地状态（2026-12-22）
+
+- 三个实例都已配置：Mac `~/.hermes/config.yaml`、buffett `~/.hermes/profiles/buffett/config.yaml`、NAS `~/.hermes/config.yaml` 的 `skills.external_dirs` 都是 `~/hermes-skills/skills`。
+- Mac 与 NAS 各有一份独立的 clone（`~/hermes-skills`）；Mac 的 default 和 buffett 共用同一份。NAS 的 `~/hermes-work/default/hermes-skills` 是 skill-publisher 的工作目录，**不要**和共享 clone 混用（publish 流程会 pull/提交，脏工作区会互相干扰）。
+- 同步：NAS 上 `maint_skills_sync`（no-agent cron，`0 7 * * *`，脚本 `~/.hermes/scripts/automation/maint_skills_sync.sh`）每天 `git pull --ff-only`，有更新才推群消息；Mac 手动 `git -C ~/hermes-skills pull --ff-only`。
+- 迁移时删掉的本地副本已打包在 `~/.hermes/skill-backups/`（Mac）和 NAS 的 `~/skill-backups/`。
+- 检查遮蔽：`hermes skills list` 的 `Source` 列应为 `external`；还是 `local`/`url`/`skills.sh` 就说明本地还有副本在遮挡。`hermes skills uninstall <name>` 会清掉 `.hub/lock.json` 记录（buffett 的 hermes-config 就是从 skills.sh 装的，删目录后仍显示 skills.sh，必须 uninstall）。
+- 判新旧顺序：同一 skill 在多实例出现不同内容时，先看 `version`，再看 mtime，再看已发布版本；**不能只看版本号**（automation-hub 仓库是 1.2.1 但表比 NAS 1.2.0 旧，NAS 才是实机 cron 真相）。
+- 改名注意：目录名与 frontmatter `name` 不一致会导致跨实例重名（`skills/music-tag-web` 里其实是 `music-tag-web-mcp`），已改齐。

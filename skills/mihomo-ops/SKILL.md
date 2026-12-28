@@ -1,6 +1,6 @@
 ---
 name: mihomo-ops
-description: "Use when switching NAS mihomo nodes or updating its config via MCP."
+description: "Switch NAS mihomo nodes or update its config via MCP."
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -55,5 +55,14 @@ metadata:
 - `reload_config {}` 只热加载当前 `config.yaml`；`update_config` 已经包含解析+热加载。
 - MCP 不依赖 config 开关（写死在二进制里），订阅覆盖 `config.yaml` 不影响它。
 - 上游同步：`git -C ~/projects/mihomo fetch upstream Meta && git rebase upstream/Meta fork`；镜像构建 CI 见 fork 的 `.github/workflows/fork-docker.yml`。
-- NAS 上旧脚本 `~/.hermes/scripts/automation/clash_update.sh`（cron `clash_update`）已停用，别再去手动跑它。
-- 镜像自维护仓库：`github.com/buwenzheng/mihomo`（fork 分支）和 `github.com/buwenzheng/metacubexd`（fork 分支），镜像 `ghcr.io/buwenzheng/mihomo`、`ghcr.io/buwenzheng/metacubexd`。
+- NAS 上旧脚本 `~/.hermes/scripts/automation/clash_update.sh`（Hermes cron `clash_update`，id `6a03161aae50`）**已 pause**（`~/.local/bin/hermes cron pause 6a03161aae50`，恢复用 resume）。订阅更新统一走 `update_subscription`，别再手动跑它。
+- 镜像自维护仓库：`github.com/buwenzheng/mihomo`（`fork` 分支）和 `github.com/buwenzheng/metacubexd`（`fork` 分支），镜像 `ghcr.io/buwenzheng/mihomo`、`ghcr.io/buwenzheng/metacubexd`。
+
+## 改代码 / 换镜像 / 重启（fork 与构建细节见 `references/fork-and-mcp-build.md`）
+
+- 构建与发布在 fork 的 `.github/workflows/fork-docker.yml`（push `fork` 触发，只编 linux/amd64+arm64，推 ghcr 的 `latest` + `sha-<sha>`，GHCR 包 public）。不要在 mihomo fork 上推 `v*` tag（会触发上游 workflow 并因缺 Docker Hub secrets 报错）。
+- **重启 mihomo 会用磁盘上的订阅配置**：订阅写的 `external-controller` 是 `127.0.0.1:9090`（容器内 loopback，Mac 访问 = 000），且订阅会把 `port: 4780` / `socks-port: 4781` 写进去，和 compose 映射的 7890/7891 不一致；老进程只是因为启动时读的是旧配置才看起来正常。**当前已持久修复**：compose 的 `clash-meta` 服务加了 `command: ["-ext-ctl", "0.0.0.0:9090"]`，`update_subscription`/`update_config` 写盘前会把 `port`/`socks-port` 钉回 7890/7891。重建容器后仍要验证：Mac 上 `/version` 200、`/mcp` 可用、`curl -x http://192.168.9.100:7890 http://www.gstatic.com/generate_204` 返回 204。
+- 验证 MCP 配置不需要重启 gateway：`hermes mcp test mihomo` 应显示 `✓ Connected` + `✓ Tools discovered: 19`；若显示 `Auth: none` / 401，说明 `mcp_servers.mihomo.headers.Authorization` 没写或变量没进 `.env`。
+- 拉新镜像失败（`docker pull ghcr.io/...` EOF）先查 dockerd 代理：NAS 旧 daemon 代理 `192.168.9.110:7890` 对 ghcr TLS 会 EOF，已把 `/usr/trim/etc/dockermgr.conf` 的 `proxy.enabled` 设 false（否则 fnOS 每次重启 docker 都会把 proxies 写回 `/etc/docker/daemon.json`）。
+- 容器重建后 `metacubexd`（浏览器侧连 :9090）面板会 200 但连不上后端——先修 controller 绑定。
+- MCP 端点 `/mcp` 挂在 controller 上、复用 `secret` Bearer；`POST` only（GET 405）。验证：未鉴权 401 → initialize → notifications/initialized (202) → `tools/list`（19 个）→ `tools/call` `mihomo_status`。

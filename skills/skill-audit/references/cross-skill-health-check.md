@@ -87,6 +87,10 @@ Skill C     5/12 █████░░░░░░░   ❌ 缺 Int/Trigger/Pitf
 
 4. **评分只反映结构完整性，不代表内容质量** — 一个 12/12 的 skill 可能内容老旧，一个 5/12 的实用 skill 可能行数最少但功能聚焦。评分结合行数、提交次数、实际使用频率综合判断。
 
+5. **嵌套 SKILL.md 会被注册成独立 skill** — 父 skill 目录里任何子目录带 SKILL.md（如 `trading-system/modules/*/SKILL.md`）都会出现在 `hermes skills list`（Source 列显示父 skill 名）并占索引名。巡检时发现大量这种条目→ 逐个判断是否真需要独立入口，低频的折叠回 module 文档或归档。
+
+6. **旧快照 / `.bak` / 一次性整改报告要移进 archive** — `full-skill-before-optimization-*.md`、`*.bak-*`、`reports/` 里的一次性整改计划与现行规则混放时，grep 会把过时内容当现行规则读（e.g. 已退役的 WebBridge 步骤）。统一移到 `references/archive/` 或 `reports/archive/`，并同步删掉 SKILL.md 里指向旧路径的引用。
+
 ## Reference
 
 - `hermes-skill-standard.md` — skill 结构规范

@@ -1,9 +1,6 @@
 ---
 name: skill-audit
-description: >-
-  Use when the user asks to audit, scan, or review a local Hermes skill for security and format compliance.
-  Two-layer audit: automated regex scan (audit_scan.py) plus LLM deep review (agent reads code and judges).
-  Outputs a detailed audit report and suggests cleanup actions.
+description: Audit skill security, sweep sources, slim skill libraries.
 version: 1.2.0
 category: productivity
 author: Hermes Agent
@@ -21,6 +18,10 @@ metadata:
 ## When to Use
 
 用户要求审核/扫描/检查某个 skill 时。不是定时任务，不自动化。
+
+**变体：全库 / 多实例供应链体检**（社区 skill 市场投毒类新闻之后问「我们受影响吗」，或要一次性排查所有实例的 skill 来源）→ 见 `references/fleet-provenance-audit.md`，扫描用 `scripts/fleet_scan.py <root>`。要点：先读 `<root>/.hub/lock.json` 的 `source`，只有非 official 条目要细看；`hermes skills list` 的 `local` 只说明没走 hub，不是安全背书；批量扫要跳过 `.venv`/`site-packages`，域名只统计来自可执行脚本的；文档里的安装命令不是 payload。
+
+**变体：skill 库瘦身**（用户说「skill 太多」「哪些能删」，或提到「上次升级把插件都分离了」）→ 见 `references/skill-library-slimming.md`。要点：使用数据看 `hermes curator usage --json` 的 `activity_count` / `last_activity_at`（不看名字猜）；agent/bundled 用 `hermes curator archive`，hub 用 `hermes skills uninstall`，external_dirs 不动，`bailian-*` 这种符号链接用 `skills.disabled` 隐藏；umbrella 的嵌套模块不要进归档名单；**插件同批清**：`hermes plugins list --json` 看 source，`hermes plugins remove` 删没凭据也没连接日志的 catalog 适配器（`.install-metadata.json` 对不上目录 = 孤件），bundled 的不动；**动手前做依赖核对**（cron jobs 的 `skills` 字段 + prompt 里硬编码的 skill 路径、各实例 scripts/、保留 skill 里的交叉引用），全程 archive/uninstall 不 rm。
 
 ## INT 初始化步骤
 
@@ -355,4 +356,7 @@ Skill: ${SKILL_NAME}
 - `references/github-proxy.md` — GitHub 操作代理配置
 - `references/git-token-security.md` — Token 安全推送方式对比 + 泄露应急
 - `references/cross-skill-health-check.md` — 批量扫描所有 skill 的综合质评方法论
+- `references/fleet-provenance-audit.md` — 多实例 skill 供应链体检（来源鉴别 + 投毒扫法）
+- `references/skill-library-slimming.md` — 多实例 skill 库瘦身（用量数据、curator archive 机制、嵌套模块与符号链接的陷阱）
+- `scripts/fleet_scan.py` — 单实例全量扫描（来源分布 / 危险模式 / 脚本域名 / 死 lock 条目）
 - `scripts/audit_scan.py` — Python 自动化扫描脚本（推荐优先使用）

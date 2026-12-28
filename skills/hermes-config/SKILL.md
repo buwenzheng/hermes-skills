@@ -33,6 +33,7 @@ required_environment_variables: []
 ## 引用资源
 
 - [`references/nas-remote-config-update.md`](references/nas-remote-config-update.md) — NAS 远程改配置 / 重启网关的完整流程
+- [`references/feishu-quiet-mode.md`](references/feishu-quiet-mode.md) — 飞书静默模式：只推最终回复 + 审批（`display.platforms.feishu.*`）
 - [`references/sharing-skills-across-instances.md`](references/sharing-skills-across-instances.md) — 多实例共用自用 skill：external_dirs + git clone 方案与漂移审计
 - [`references/token-plan-prompt-cache.md`](references/token-plan-prompt-cache.md) — 阿里云百炼 Token Plan 的前缀缓存实测口径
 - [`references/volcengine-coding-plan-models.md`](references/volcengine-coding-plan-models.md) — 火山引擎 Coding Plan 模型档位（provider 已停用，留档）
@@ -942,6 +943,14 @@ hermes config set mcp_servers.<name>.connect_timeout 60
 ```
 **验证**：`hermes mcp list` 查看状态，`hermes mcp test <name>` 测试连接
 
+**HTTP (streamable) MCP server** 也是 `mcp_servers.<name>` 下的普通 mapping：只要 `url`（可加 `timeout` / `connect_timeout`），鉴权走 `headers`：
+- `url` 写完整端点路径（如某主机 9090 端口的 `/mcp`；同机实例用回环地址）。
+- `headers` 里放 `Authorization: Bearer ...`，值用 config 的变量引用写法（加载器会递归展开字符串值），把实际值放在该实例自己的 `.env`（600）里，不要明文进 config。用 `hermes config set mcp_servers.<name>.headers.Authorization 'Bearer ${VAR}'`（单引号，避免本地 shell 先展开）。**漏写 headers 不会报错**：`hermes mcp list/test` 会显示 `Auth: none`、请求 401。
+- 验证不用重启 gateway：`hermes mcp test <name>` 直接拿当前 config+env 探测，应输出 `✓ Connected` 和 `✓ Tools discovered: N`；`hermes mcp list` 看 transport/enabled。确认工具数对了再重启。
+- Mac 当前会话所在 gateway 不能当场重启：用后台 `sleep 8; hermes gateway restart`（`persist_on_release`，drain 后重启，不打断本轮回复），下一条消息生效；NAS 直接 `hermes gateway restart`（/ `~/.local/bin/hermes`）。
+- 新条目插在已有的 `mcp_servers:` 块下面——重复写第二个顶层 `mcp_servers:` 键会让前一个静默失效。
+- MCP server 在 gateway 启动时注册 → 改完重启 gateway；重启前先在有 PyYAML 的 python 里 `yaml.safe_load` 验证能解析。
+
 #### 35. 用 `hermes profile list` 发现 profile，不要用 `ls`
 **错误做法**：`ls ~/.hermes/profiles/` 只能看到有独立目录的 profile，可能漏掉 `default`
 **正确做法**：`hermes profile list` 列出所有 profile（含网关状态、模型、别名）
@@ -1014,6 +1023,8 @@ hermes config set mcp_servers.<name>.connect_timeout 60
 - hub/tap install（`.hub/lock.json` 里 `source: url`）是按 URL 复制副本，不回连，装完各长各的 → 这是漂移来源，不适合当共享机制。
 - 修改前先做漂移审计：在三个实例上按名字比 `md5(SKILL.md)`，排除 `.bundled_manifest` 和 `.hub/lock.json.installed` 里的上游名字。DIFF 项先请用户裁定以哪台为准，不要自行选基准覆盖。
 
+- 递归扫描 = 嵌套的 `SKILL.md`（如 `trading-system/modules/<x>/SKILL.md`）也会被注册为独立 skill；子文档不想被注册就别叫 `SKILL.md`。
+
 方案、机制细节、迁移与审计脚本见 `references/sharing-skills-across-instances.md`。
 
 #### 41. `hermes update` 后 npm/node 找不到（fnm 在非交互 shell 不生效）
@@ -1035,6 +1046,19 @@ ln -sf ~/.local/share/fnm/node-versions/v22.22.2/installation/bin/corepack ~/.lo
 ~/.local/bin/node --version  # 应显示 v22.x.x
 ```
 **说明**：fnm 装在 `~/.local/share/fnm/`，通过 `~/.bashrc` 的 `eval "$(fnm env)"` 设置 PATH。`~/.local/bin/` 在 `~/.local/bin/env` 里已设为系统级 PATH（所有 shell 类型都能读到），symlink 方式可确保 hermes 所有子进程都用到正确的 Node 版本。
+
+#### 42. 飞书回复太吵（每条工具调用都推「📚 Reading skill / 🐍 Running code」）→ 按平台关工具进度
+
+**根因**：全局 `display.tool_progress: all` 盖过了平台插件自带的 tier（飞书插件 `display_tier: medium` 本来只报换工具，但显式全局值优先）。
+**解法**（只影响飞书，CLI 和其它平台不动，逐 profile / 逐主机改）：
+```bash
+hermes config set display.platforms.feishu.tool_progress off
+hermes config set display.platforms.feishu.interim_assistant_messages false
+hermes -p buffett config set display.platforms.feishu.tool_progress off
+hermes -p buffett config set display.platforms.feishu.interim_assistant_messages false
+# NAS 上用 ~/.local/bin/hermes config set ... 同样两条
+```
+`hermes config set ... off` 会落成 YAML `false`，`gateway/display_config.py` 的 `_norm_tristate` 会归一到 `off`，没问题。网关每回合按 mtime 重新读 config，**不用重启**，下一轮生效。审批卡、clarify、最终回复、失败通知照常推。更多开关（`long_running_notifications` / `busy_ack_detail` / `cleanup_progress`）见 `references/feishu-quiet-mode.md`。
 
 ---
 

@@ -24,6 +24,7 @@ git clone git@github.com:<user>/hermes-skills.git ~/hermes-skills
 #     - ~/hermes-skills/skills
 ```
 
+- Mac 上 `git clone/push` 直连 github 可能长时间无响应：本地 `127.0.0.1:7890` 有代理时逐条命令带 `git -c http.proxy=http://127.0.0.1:7890 clone|push`（不写全局）；push 认证用 `credential.https://github.com.helper = !gh auth git-credential`，不要在 remote URL 里嵌 token。NAS 上的 clone/pull 不需要代理。
 - Mac 上 default 和 buffett 共用同一个 clone（同一份路径写进两个 config）。
 - 同步：`git pull --ff-only`。NAS 用 no-agent cron 每天拉一次，Mac 手动或并进现有脚本——不用 launchd、不引新服务。
 - 改 skill：直接 `skill_manage` 改（落到 clone 里），然后 `git -C ~/hermes-skills commit/push`。
@@ -34,8 +35,10 @@ git clone git@github.com:<user>/hermes-skills.git ~/hermes-skills
 本地副本（`hermes skills install` / tap 装的、或早先复制的）tier 高于 external，不清掉就永远是旧版在跑：
 
 ```bash
-hermes skills uninstall <name>   # 或直接删 ~/.hermes/skills/**/<name>/
+echo y | hermes skills uninstall <name>   # 会问 Confirm [y/N]，非交互要管道给 y；或直接删 ~/.hermes/skills/**/<name>/
 ```
+
+只 `rm -rf` 目录不做 uninstall 会留下 `.hub/lock.json` 里的安装记录：`hermes skills list` 仍显示旧 source（`skills.sh` / `url`）而不是 `external`，看着像没生效。每个 profile 有自己的 `.hub/lock.json`，要分别 uninstall（buffett 的 hermes-config 就是从 skills.sh 装的，得在 buffett 上再 uninstall 一次）。
 
 ## 为什么不把 hub/tap install 当共享机制
 
@@ -58,7 +61,24 @@ NAS 端用 `sshpass -p … ssh -o PubkeyAuthentication=no -o PreferredAuthentica
 DIFF 项需要用户裁定以哪台为准再入库——不要自行挑一份当基准覆盖其它实例。
 
 
-## 落地状态（2026-12-22）
+## 合并分叉副本（union merge）
+
+同一 skill 在多实例内容不同时，**不要整目录覆盖**——先按 `####` 小节切块做并集，再回写仓库：
+
+1. **选基准 = 最全的那份**，缺失节从其他实例搬来、按 `#### N.` 续编在文末。**保留基准的编号**：正文里的 `见 #14`、`（见 #25）` 这类交叉引用按基准编号写的，重排就会指错。两边同号不同题的节（如各有 `#### 15.`）不要动基准编号，给搬来的节新号。
+2. **按标题去重**：标题相同 = 同一节，保留基准那份；只有标题不同才搬。搬完列出所有 `####` 标题和基准逐一对照，确认没丢节。
+3. **替换整节的正则要停在 `^#{2,4} `（或 `^---`）**，不能只写 `(?=^#### )`——如果这节后面跟着 `## 已知 Provider 配置速查`、`## 调试命令速查` 这种 `##` 段落到下一个 `####` 之前，`(?=^#### )` 会把中间整段一起吞掉（表现为文件骤短、段落消失）。每个替换后断言「长度变化合理 + 关键标题还在」。
+4. **`re.sub`/`re.subn` 的 replacement 传 lambda，不要传裸字符串**：搬来的节里有反斜杠（Windows 路径、正则、`\s`），裸字符串会被当转义序列处理、甚至报 bad escape。`re.subn(pat, lambda m: block, text)` 并断言 count == 1。
+5. **先修坏再合并**：基准文档可能被以前的手工编辑弄坏（表格截断、正文掉进 `## 更新日志`、重复编号、空壳小节）。坏掉的段落改写成正常小节或删掉，别把坏结构一起并进来。
+6. **代码/脚本文件按「哪份更晚改」取一份**（mtime + 版本），但**方案文档里写明的硬性检查不要跟着对方删**：例：`audit_scan.py` 的 `REQUIRED_CONTENT_SECTIONS` 在 SKILL.md 里是必填标准，NAS 副本把它删了；合并应保留仓库那份，只并入对方的增量（`'pitfalls'` 关键字）。判断依据是文档写的标准，不是文件时间。
+7. **取别台的工作副本**：`sshpass … ssh host 'cd <dir> && tar czf - --exclude=__pycache__ .'` 拿到 tar 流本地解包，比 `scp -r` 稳、能一次排掉 `__pycache__`。注意 `tar` 只要有成员不存在就整体非 0 退出（其余成员已写入）——列一下 `tar tzf` 确认。
+
+```python
+# 判定「本地是否还有遮蔽副本」：walk 各实例 skills 目录，basename(dir) 落在仓库 skill 名集合里且含 SKILL.md → 仍被本地遮蔽
+# 核对方式不止目录：hermes skills list 的 Source 列（external / local / url / skills.sh）
+```
+
+## 当前落地状态（本机三实例）
 
 - 三个实例都已配置：Mac `~/.hermes/config.yaml`、buffett `~/.hermes/profiles/buffett/config.yaml`、NAS `~/.hermes/config.yaml` 的 `skills.external_dirs` 都是 `~/hermes-skills/skills`。
 - Mac 与 NAS 各有一份独立的 clone（`~/hermes-skills`）；Mac 的 default 和 buffett 共用同一份。NAS 的 `~/hermes-work/default/hermes-skills` 是 skill-publisher 的工作目录，**不要**和共享 clone 混用（publish 流程会 pull/提交，脏工作区会互相干扰）。
@@ -67,3 +87,9 @@ DIFF 项需要用户裁定以哪台为准再入库——不要自行挑一份当
 - 检查遮蔽：`hermes skills list` 的 `Source` 列应为 `external`；还是 `local`/`url`/`skills.sh` 就说明本地还有副本在遮挡。`hermes skills uninstall <name>` 会清掉 `.hub/lock.json` 记录（buffett 的 hermes-config 就是从 skills.sh 装的，删目录后仍显示 skills.sh，必须 uninstall）。
 - 判新旧顺序：同一 skill 在多实例出现不同内容时，先看 `version`，再看 mtime，再看已发布版本；**不能只看版本号**（automation-hub 仓库是 1.2.1 但表比 NAS 1.2.0 旧，NAS 才是实机 cron 真相）。
 - 改名注意：目录名与 frontmatter `name` 不一致会导致跨实例重名（`skills/music-tag-web` 里其实是 `music-tag-web-mcp`），已改齐。
+
+## 嵌套 SKILL.md 会被注册成独立 skill
+
+- 扫描是递归的：`<skill>/modules/<x>/SKILL.md`、`<skill>/knowledge/<x>/SKILL.md` 里的 `SKILL.md` 同样是一个 skill 条目（`hermes skills list` 的 Source 列显示父级名，例如 `trading-system` 下挂着 15 个：modules/*、pig-cycle-framework、macro-data-report、market-regime、knowledge/guiguiliu、kimi-webbridge…）。
+- 后果：skill 索引被这些名字占满，列表变长；同名时还会触发跨 skill 的歧义。
+- 不想注册的子文档就**不要叫 SKILL.md**：改名成普通 `doc.md` 或放进 `references/`；正文里的相对链接不用改。拆子模块前先想清楚要不要占一个独立条目。

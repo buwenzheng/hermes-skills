@@ -22,11 +22,16 @@ metadata:
 
 ### 换节点（最常见）
 
-1. `list_proxies {}` 拿所有 group 的 `now`（当前选中）。
-2. `list_proxies {group: "<组名>"}` 看成员和最后一次 `delay`（alive = delay>0）。
-3. 候选太多时抽查：`test_delay {name: "<成员名>"}`（默认 5s 超时，别一次测几十个）。
-4. 切换：`select_proxy {group, name}`（会写 cache.db，重启不丢）。
-5. 复核：再 `list_proxies {}` 看 `now` 是否变了；必要时 `list_connections {host_contains}` 看新连接链路。
+1. 看当前状态：`list_proxies {group: "Proxy"}` —— 返回该组 `members`（含 `alive`/`delay`）+ `now`（当前选中）。**别用无参 `list_proxies {}`**：19 个组 × 120+ 成员会灌满上下文；`get_proxy` 也会回整组 `all` 列表。一次调用拿到就够。
+2. **成员里的 `alive`/`delay` 多是过期缓存**（整组往往只有 1 个 alive:true），不能据此排除节点，必须现场测。
+3. 现场测：`test_delay {name: "<成员名>"}` 抽几个候选（默认 5s 超时，别整组测）；多个候选可在同一轮并行发多个 test_delay。选延迟最低且能通的。
+4. 切换：`select_proxy {group, name}`（写 cache.db，重启不丢）；它返回的 `now` + `ok:true` 就是复核，不必再拉整组列表。
+5. 验证能上网（需要时）：本机就是 NAS（192.168.9.100），mihomo 本地监听 127.0.0.1:7890（mixed）/ 7891（socks）/ 9090（controller）。
+   `curl -sS -m 8 -x http://127.0.0.1:7890 https://www.cloudflare.com/cdn-cgi/trace`
+6. 坑：
+   - **节点名 ≠ 出口地区**：叫「台湾」的节点出口 IP 在 ipinfo/Cloudflare 上可能是 HK（中转或 IP 库误差）。阿政的态度是「节点能用就行」——只验证通不通；除非他明确要某个地区，别为地理归属反复换节点。
+   - 订阅里有个低额度的「🏳️‍🌈 A应急续费使用」节点，容易被留在 `Proxy` 组上。换节点或巡检时先看 `now` 是不是它，是的话换回正常节点并主动告诉阿政。
+   - `list_connections` 只列**活跃**连接：短命 curl 抓不到（返回空）不等于规则没命中；要观察链路得在连接存续期间查（长连接或循环 curl）。
 
 ### 更新订阅（替代旧 clash_update cron）
 
@@ -51,6 +56,7 @@ metadata:
 
 ## 注意
 
+- 本机（Hermes 宿主）就是 NAS 本机：192.168.9.100 主机名 homecenter，`ss -ltnp` 可见 7890/7891/9090。
 - `config.yaml` 由订阅整文件写回（每次更新备份，保留 5 份）；**不要手改 config.yaml**，要改走 `update_config` 的 payload，或改订阅源。
 - `reload_config {}` 只热加载当前 `config.yaml`；`update_config` 已经包含解析+热加载。
 - MCP 不依赖 config 开关（写死在二进制里），订阅覆盖 `config.yaml` 不影响它。

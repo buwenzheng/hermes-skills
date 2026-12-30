@@ -1,6 +1,6 @@
 ---
 name: automation-hub
-version: 1.2.3
+version: 1.2.4
 description: >
   家庭 NAS 自动化任务管理中心。管理所有定时脚本、签到、监控、汇总类任务。
   包含命名规范、任务清单、脚本模板。创建 cron job、定时签到、自动脚本、
@@ -67,11 +67,13 @@ mkdir -p ~/.hermes/scripts/automation/
 
 | 名称 | 分类 | 调度 | 方式 | 说明 | 状态 |
 |------|------|------|------|------|------|
-| clash_update | maint | 0 3 * * 3 | 纯脚本 | Clash 订阅配置更新（每周三 3:00，订阅链接 Hitun 直链） | ✅ 运行中 |
+| clash_update | maint | 0 3 * * 3 | 纯脚本 | Clash 订阅配置更新（每周三 3:00，订阅链接 Hitun 直链） | ⏸ 已 pause（订阅更新改走 mihomo MCP `update_subscription`） |
 | maint_orphan_scraper_cleanup | maint | 0 4 * * 0 | 纯脚本 | 飞牛影视删片后的刮削残留目录回收（.nfo/.jpg 等无视频文件的目录）-> 回收站 7 天后清理 | ✅ 运行中 |
 | coros-weekly-report | report | 0 21 * * 0 | 纯脚本 | COROS 训练周报：7天训练数据汇总+强度分布+负荷+HRV+恢复状态，推送飞书 | ✅ 运行中 |
 | coros-monthly-analysis | report | 0 21 * * 1 | Agent 驱动 | COROS 月度深度分析：30天数据采集+FIT功率分析+趋势总结+训练建议，推送飞书 | ✅ 运行中 |
 | maint_skills_sync | maint | 0 7 * * * | 纯脚本 | 每天 7:00 `git pull --ff-only` 拉取 ~/hermes-skills（三个实例通过 skills.external_dirs 共享该仓库）；有更新才输出，无更新静默 | ✅ 运行中 |
+
+> `maint_skills_sync` 报 `local changes would be overwritten by merge` = 共享 clone 有未提交改动挡了 pull，不是网络问题。修法见 hermes-config skill 的 sharing-skills-across-instances 参考（stash → pull → pop → commit），**不要**给脚本加自动 stash/reset 静默覆盖本地编辑。
 
 > 新增任务后必须更新此表。删除任务时同步清理。
 
@@ -94,6 +96,14 @@ deliver 格式：`feishu:<chat_id>`、`telegram:<chat_id>`、`origin`（当前�
    - ✅ 先列出"扫描到 N 个目录，路径如下：..."，让用户看清楚再确认
    - ❌ 直接跑 `rm -rf` 或 `mv 到回收站`，事后才告诉用户删了什么
    - 推荐做法：脚本加 `DRY_RUN=1` 环境变量，默认 dry-run，确认后再去掉
+
+## 排查失败的 cron 任务
+
+1. 读完整输出：`~/.hermes/cron/output/<job_id>/` 下按时间命名的 `.md`，取最新一份。推送里那段是截断的，脚本报错（exit code、stdout/stderr）只在文件里。
+2. 没有 `hermes cron show` 子命令。看状态用 `hermes cron list`（含 Last run / 调度 / 脚本路径），要结构化数据读 `~/.hermes/cron/jobs.json`。
+3. 修完必须 `hermes cron run <job_id>` 验证，输出 `Ran now: succeeded.` 才算过——不要改完脚本就收工。
+4. 先分清是「脚本逻辑错」还是「上游状态脏」（仓库有未提交改动、外部服务报错）。后者修状态、别改脚本；修完把上游恢复干净，否则下次照样失败。
+5. 回答用户的固定口径：先一句原因（哪个前置条件不满足），再列做过的修复步骤，最后一行提剩余尾巴（如本地提交未推送）。
 
 ## 脚本模板
 

@@ -88,6 +88,31 @@ DIFF 项需要用户裁定以哪台为准再入库——不要自行挑一份当
 - 判新旧顺序：同一 skill 在多实例出现不同内容时，先看 `version`，再看 mtime，再看已发布版本；**不能只看版本号**（automation-hub 仓库是 1.2.1 但表比 NAS 1.2.0 旧，NAS 才是实机 cron 真相）。
 - 改名注意：目录名与 frontmatter `name` 不一致会导致跨实例重名（`skills/music-tag-web` 里其实是 `music-tag-web-mcp`），已改齐。
 
+## 脏工作区导致 maint_skills_sync 失败（pull --ff-only abort）
+
+**症状**：cron 输出 `error: Your local changes to the following files would be overwritten by merge:` + 文件列表，`Updating <old>..<new>` 结尾。重试 3 次结果一样——这是本地状态问题，重试无用。
+
+**原因**：`skill_manage` 改 external skill 是就地写 clone（见上文），改完没 commit；GitHub 那侧同一文件也有新提交。
+
+**处理（按序）**：
+```bash
+cd ~/hermes-skills
+git status --short                                   # 哪些文件脏
+git log --oneline -3 origin/main
+git diff HEAD origin/main -- skills/<x>/SKILL.md     # 先看远端改了哪段，避免冲掉别人的内容
+git stash push -m unresolved -- skills/<x>/SKILL.md
+git pull --ff-only
+git stash pop                                        # 改的是不同小节会自动合并；真冲突再手解
+git add skills/<x>/SKILL.md && git commit -m "docs(<x>): ..."
+hermes cron run <job_id>                             # 输出 Ran now: succeeded. 才算过
+```
+
+**坑**：
+- `git commit` 报 `Author identity unknown`：clone 里没配 user.name/email。从仓库历史补齐，只设仓库级不动全局：`git config user.name "$(git log -1 --format='%an')"`、`git config user.email "$(git log -1 --format='%ae')"`。
+- **NAS 的 clone 是 pull-only 形态**：remote 走 HTTPS 但没配 credential helper / `.git-credentials`，push 报 `could not read Username for 'https://github.com'`（直连 github 常超时；带 `http_proxy=http://127.0.0.1:7890` 能连上但照样没凭据）。此时 commit 只在本机（`git status -sb` = `ahead 1`），别的实例拿不到——必须主动告诉用户「未推送」，不要声称已同步。
+- 根因是「编辑共享 skill 后忘了 commit」：改完 external skill 就 commit（有凭据就 push），别让 clone 脏着过夜，每天 7:00 的 `maint_skills_sync` 会炸。
+- 别为消错给同步脚本加自动 `stash/reset`——静默覆盖本地 skill 编辑比一次失败通知危险得多。
+
 ## 嵌套 SKILL.md 会被注册成独立 skill
 
 - 扫描是递归的：`<skill>/modules/<x>/SKILL.md`、`<skill>/knowledge/<x>/SKILL.md` 里的 `SKILL.md` 同样是一个 skill 条目（`hermes skills list` 的 Source 列显示父级名，例如 `trading-system` 下挂着 15 个：modules/*、pig-cycle-framework、macro-data-report、market-regime、knowledge/guiguiliu、kimi-webbridge…）。

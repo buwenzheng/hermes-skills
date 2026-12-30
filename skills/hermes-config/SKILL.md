@@ -1021,6 +1021,7 @@ hermes config set mcp_servers.<name>.connect_timeout 60
 - **本地同名会遮蔽 external**（tier: 项目 > 本地 > create_dir > external）。迁移时先 `hermes skills uninstall <name>` 或删掉本地副本，否则旧副本永远在跑。
 - external 对 curator 只读；用户发起的 `skill_manage` 编辑则是**就地写 clone**，改完就是 git diff → commit/push。
 - hub/tap install（`.hub/lock.json` 里 `source: url`）是按 URL 复制副本，不回连，装完各长各的 → 这是漂移来源，不适合当共享机制。
+- **改完就 commit**：external 编辑是就地写 clone，不 commit 就会挡住每天 `git pull --ff-only`（`maint_skills_sync` 报 local changes would be overwritten）。NAS 那份 clone 没配 push 凭据，commit 后只能到 `ahead 1`——要告知用户未推送。拍坑见下面 reference 的「脏工作区」节。
 - 修改前先做漂移审计：在三个实例上按名字比 `md5(SKILL.md)`，排除 `.bundled_manifest` 和 `.hub/lock.json.installed` 里的上游名字。DIFF 项先请用户裁定以哪台为准，不要自行选基准覆盖。
 
 - 递归扫描 = 嵌套的 `SKILL.md`（如 `trading-system/modules/<x>/SKILL.md`）也会被注册为独立 skill；子文档不想被注册就别叫 `SKILL.md`。

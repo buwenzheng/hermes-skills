@@ -74,6 +74,7 @@ mkdir -p ~/.hermes/scripts/automation/
 | maint_skills_sync | maint | 0 7 * * * | 纯脚本 | 每天 7:00 `git pull --ff-only` 拉取 ~/hermes-skills（三个实例通过 skills.external_dirs 共享该仓库）；有更新才输出，无更新静默 | ✅ 运行中 |
 
 > `maint_skills_sync` 报 `local changes would be overwritten by merge` = 共享 clone 有未提交改动挡了 pull，不是网络问题。修法见 hermes-config skill 的 sharing-skills-across-instances 参考（stash → pull → pop → commit），**不要**给脚本加自动 stash/reset 静默覆盖本地编辑。
+> 报 `Failed to connect to github.com port 443` = 直连抖动（NAS 直连 GitHub 偶发），脚本每次尝试限时 60s、第 3 次自动改走 7890 代理；见到这条基本等下次或手动 `hermes cron run` 即可。
 
 > 新增任务后必须更新此表。删除任务时同步清理。
 
